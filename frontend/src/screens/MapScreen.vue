@@ -16,6 +16,7 @@ import { LOCATIONS, STORES } from '../data/gameData.js'
 import { partsCount as windPartsCount } from '../store/windQuestStore.js'
 
 const router = useRouter()
+function openLightExhibit() { window.location.assign(import.meta.env.BASE_URL + 'exhibits/light/') }
 const windParts = computed(() => windPartsCount())
 const mapEl  = ref(null)
 const selected = ref(null)
@@ -487,6 +488,7 @@ onBeforeUnmount(() => {
         <button class="menu-item" @click="go('/collection')"><span class="msr">auto_stories</span> 도감</button>
         <button class="menu-item" @click="go('/courses')"><span class="msr">route</span> 코스</button>
         <button class="menu-item" @click="go('/grade')"><span class="msr">workspace_premium</span> 등급 혜택</button>
+        <button class="menu-item" @click="openLightExhibit"><span class="msr">auto_awesome</span> 빛이 머무는 동구</button>
         <!-- 운영자 메뉴는 개발 빌드에서만 노출 (사용자에게는 보이지 않음) -->
         <template v-if="isDev">
           <div class="menu-sep">운영자</div>

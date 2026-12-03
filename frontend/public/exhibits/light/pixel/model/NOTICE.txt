@@ -1,0 +1,5 @@
+Pose inference: TensorFlow.js 4.22.0 and Google MoveNet SinglePose Lightning.
+Runtime: https://github.com/tensorflow/tfjs (Apache 2.0)
+Model files: https://github.com/tensorflow/tfjs-examples/tree/master/react-native/pose-detection/offline_model
+Model details: https://www.tensorflow.org/hub/tutorials/movenet
+Files are bundled so photographs are processed in the browser and not transmitted for inference.
