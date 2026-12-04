@@ -4,6 +4,12 @@
 body{margin:0;background:radial-gradient(ellipse at 85% 3%,#25354d,#101b2c 52%);color:var(--paper);font:16px/1.5 system-ui,"Malgun Gothic",sans-serif}
 main{width:min(1060px,100%);margin:auto;padding:20px 20px 46px}a{color:var(--lime)}header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #526073;padding-bottom:14px;gap:12px}header strong,.tag,.step{letter-spacing:.13em;font:700 13px ui-monospace,monospace}.tag,.step{color:var(--lime)}h1{font-size:clamp(37px,8vw,73px);letter-spacing:-.07em;line-height:1.12;margin:12px 0}.intro{margin:38px 0 25px}.intro p,.quiet{color:var(--muted)}.grid{display:grid;grid-template-columns:1.3fr 1fr;gap:20px;align-items:start}.grid>*{min-width:0}.intro p{word-break:keep-all}.card{margin:0;border:1px solid #536579;background:#18283c;padding:12px;box-shadow:5px 5px #090f1d}.card canvas{display:block;width:100%;background:#484d75;image-rendering:pixelated;aspect-ratio:1}.card figcaption{padding:10px 2px 1px;font-size:14px;color:var(--muted)}.controls{background:#152237;border:1px solid #43556e;padding:18px;display:grid;gap:12px}.step{display:block;margin-bottom:4px}select,button{font:inherit;border:1px solid #667b96;border-radius:4px;padding:10px 12px;min-height:44px;background:#1f324e;color:var(--paper)}select{width:100%}button{cursor:pointer}button.primary{background:var(--lime);color:#152313;font-weight:800;border-color:var(--lime)}button:disabled{opacity:.44;cursor:not-allowed}button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid #fff;outline-offset:3px}.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1;white-space:nowrap;min-width:0}.quiet{font-size:13px;margin:0}.status{min-height:2.8em;margin:0;font-size:14px}.credit{margin-top:22px}.actions{margin-top:14px}img{width:100%}@media(max-width:700px){.grid{grid-template-columns:minmax(0,1fr)}.intro{margin:25px 0 20px}main{padding-inline:15px}.controls{padding:14px}}
 .pixel-sheet{position:relative;isolation:isolate}.pixel-grille{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none}.pixel-grille path{fill:none;stroke:#081226;stroke-width:.52px;stroke-opacity:.42}
+
+.studio-launch{margin-top:12px}.studio-dialog{width:min(980px,96vw);height:min(780px,90dvh);max-width:none;max-height:none;padding:0;border:1px solid #776b8d;border-radius:14px;color:#fff4e5;background:#17182b}
+.studio-dialog::backdrop{background:#0a091bd0}.studio-shell{height:100%;display:grid;grid-template-rows:auto minmax(0,1fr)}
+.studio-top{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 13px}.studio-top button{min-height:40px}
+.studio-dialog iframe{width:100%;height:100%;border:0;background:#f4f2ee}
+@media(max-width:600px){.studio-dialog{width:100vw;height:100dvh;border-radius:0;border:0}}
 </style></head><body><main>
 <header><strong>DONGGU ON / FIELD STUDIO</strong><a href="../">전시로 돌아가기</a></header>
 <section class="intro"><span class="tag">DAEJEON · PIXEL POSTCARD</span><h1>동구 픽셀 엽서</h1><p>지금의 자세를 작은 픽셀 캐릭터로. 동구의 풍경과 날씨를 한 장에 담아요.</p></section>
@@ -16,5 +22,8 @@ main{width:min(1060px,100%);margin:auto;padding:20px 20px 46px}a{color:var(--lim
 <p class="quiet">머리, 어깨, 손이 화면 안에 오게 찍어 주세요. 사진은 이 기기에서만 분석하며 업로드하지 않아요.</p>
 <p class="status" id="status" role="status">아래 예시로 먼저 체험할 수 있어요.</p>
 <div class="row"><button type="button" id="sample">예시 포즈로 체험</button></div>
+<div class="studio-launch"><button id="openStudio" type="button">웹캠 포즈 스튜디오</button><p class="quiet">웹캠으로 만든 캐릭터를 지금 선택한 장소와 날씨의 엽서에 넣어요.</p></div>
 </section></div><p class="credit quiet">장소 배경은 픽셀 일러스트입니다. 날씨 데이터: <a href="https://open-meteo.com/" rel="noreferrer">Open‑Meteo</a> (선택한 장소의 현재 모델 추정 · 사진 촬영 당시 날씨 아님).</p>
-</main><script type="module" src="./pixel.mjs"></script></body></html>
+</main>
+<dialog id="poseStudio" class="studio-dialog" aria-labelledby="poseStudioTitle"><div class="studio-shell"><header class="studio-top"><strong id="poseStudioTitle">웹캠 포즈 스튜디오</strong><button id="closeStudio" type="button">닫기</button></header><iframe id="poseFrame" title="웹캠 포즈 스튜디오" allow="camera 'self'"></iframe></div></dialog>
+<script type="module" src="./pixel.mjs"></script></body></html>

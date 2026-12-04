@@ -11,6 +11,10 @@ const btnStart = $('camstart'), btnCap = $('camcap'), selModel = $('cammodel'), 
   smooth = $('camsmooth'), imgBtn = $('imgbtn'), imgFile = $('imgfile');
 const ctx = ov.getContext('2d');
 const btnFlip = $('camflip');
+const usePostcard=$('usePostcardPose');
+const isPostcard=window.parent!==window&&new URLSearchParams(location.search).get('postcard')==='1';
+if(isPostcard){usePostcard.hidden=false;document.querySelector('.back').hidden=true;}
+let postcardReady=false;
 let facing = 'user';
 // 휴대폰·태블릿은 가벼운 모델을 기본으로
 if (matchMedia('(pointer: coarse)').matches) selModel.value = 'lite';
@@ -106,11 +110,13 @@ function handle(res, src, useSmooth) {
   const lms = res.landmarks && res.landmarks[0], world = res.worldLandmarks && res.worldLandmarks[0];
   lastPose = lms || null;
   drawOverlay(src, lms);
-  if (!world) { setStat(running ? '사람 없음' : '사람을 찾지 못함'); return null; }
+  if (!world) { if(isPostcard&&running){postcardReady=false;usePostcard.disabled=true;} setStat(running ? '사람 없음' : '사람을 찾지 못함'); return null; }
   const vis = lms.map(p => p.visibility);
   const w = useSmooth ? smoothLm(world, +smooth.value) : world;
   // 사진은 보이는 그대로(거울 아님), 웹캠만 거울 모드 적용
   const ok = Retarget.retarget(w, vis, { mirror: useSmooth && ckMirror.checked, collide: ckCol.checked, legs: $('camlegs').value });
+  if(isPostcard&&ok===true){postcardReady=true;usePostcard.disabled=false;}
+  if(isPostcard&&running&&ok!==true){postcardReady=false;usePostcard.disabled=true;}
   const now = performance.now();
   if (!running || now - uiT > 200) { syncUI(); uiT = now; }
   return ok;
@@ -134,9 +140,10 @@ function frame() {
 async function start() {
   if (!window.isSecureContext) { setStat('카메라는 https 또는 localhost 에서만 동작함'); return; }
   btnStart.disabled = true;
+  if(isPostcard){postcardReady=false;usePostcard.disabled=true;}
   try {
     await getLandmarker();
-    await getHands();
+    await getHands().catch(e=>{console.warn('손 인식 없이 몸 자세만 사용',e);ckHands.checked=false;});
     setStat('카메라 권한 요청 중…');
     stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: facing }, audio: false });
     video.srcObject = stream; await video.play();
@@ -144,6 +151,7 @@ async function start() {
     running = true; smoothed = null; btnStart.textContent = '정지'; btnCap.disabled = false;
     setStat('인식 중…'); frame();
   } catch (e) {
+    if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;video.srcObject=null;}
     console.error(e); setStat('실패: ' + (e.name === 'NotAllowedError' ? '카메라 권한 거부됨' : e.name === 'NotFoundError' ? '카메라 없음' : e.message));
   } finally { btnStart.disabled = false; }
 }
@@ -155,6 +163,17 @@ function stop(msg) {
   syncUI(); setStat(msg || '꺼짐');
 }
 
+if(isPostcard) {
+  usePostcard.onclick=()=>{
+    if(!postcardReady)return;
+    const sprite=window.renderPostcardCharacter?.();
+    if(!sprite){setStat('캐릭터 그림이 아직 준비되지 않았어요. 잠시 뒤 다시 눌러 주세요.');return;}
+    const png=sprite.toDataURL('image/png');
+    stop('엽서로 포즈를 보냈어요.');
+    window.parent.postMessage({type:'donggu:postcard-pose',png},location.origin);
+  };
+}
+window.addEventListener('pagehide',()=>{if(stream)stream.getTracks().forEach(t=>t.stop())});
 btnStart.onclick = () => running ? stop() : start();
 btnCap.onclick = () => stop('캡처됨 · 마우스/슬라이더로 보정하세요');
 ckMirror.onchange = () => wrap.classList.toggle('mirror', ckMirror.checked && running);

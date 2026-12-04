@@ -40,7 +40,7 @@ textarea{width:100%;height:56px;font:11px monospace;background:transparent;color
 <div id="app">
   <div id="view"><canvas id="c"></canvas><div id="hint">몸을 직접 드래그해서 포즈 · 빈 곳 드래그: 시점 회전 · 휠/핀치: 확대</div></div>
   <div id="panel">
-    <a class="back" href="../../#/map">← 동구ON 지도</a>
+    <a class="back" href="../light/pixel/index.html">← 동구ON 픽셀 엽서</a>
     <h3>웹캠 포즈 인식 (MediaPipe)</h3>
     <div class="row">
       <button id="camstart">카메라 시작</button>
@@ -49,7 +49,7 @@ textarea{width:100%;height:56px;font:11px monospace;background:transparent;color
       <select id="cammodel"><option value="lite">lite</option><option value="full" selected>full</option><option value="heavy">heavy</option></select>
     </div>
     <div id="camwrap" class="mirror"><video id="camvid" playsinline muted></video><canvas id="camov"></canvas></div>
-    <div id="camstat">꺼짐</div>
+    <div id="camstat" role="status">꺼짐</div><div class="row" style="margin-top:6px"><button id="usePostcardPose" type="button" disabled hidden>이 포즈를 엽서에 넣기</button></div>
     <div class="row" style="margin:6px 0"><select id="camlegs"><option value="auto" selected>하체: 자동 (안 보이면 앉기)</option><option value="stand">하체: 자동 (안 보이면 서기 · 셀카)</option><option value="sit">하체: 앉기 고정</option><option value="track">하체: 보일 때만 추적</option></select></div>
     <label class="ck"><input type="checkbox" id="cammirror" checked> 거울 모드 (내 오른팔 → 화면 오른쪽 팔)</label>
     <label class="ck"><input type="checkbox" id="camcol" checked> 웹캠에도 충돌 방지 적용</label>
@@ -533,6 +533,11 @@ document.getElementById('preroll').onclick=()=>{sceneSeed=(Math.random()*1e9)|0}
 pstyle.onchange=()=>{gridSel.disabled=pstyle.value==='char'};gridSel.disabled=true;
 document.getElementById('pngsave').onclick=()=>pxc.toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);
   a.download=`pose_${pxc.width}_${viewSel.value}${pstyle.value==='char'&&pframe.value==='selfie'?'_selfie':''}${pscene.checked&&pstyle.value==='char'?'_scene'+sceneSeed:''}.png`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)},'image/png');
+window.renderPostcardCharacter=()=>{
+  if(!window.PixelChar?.ready)return null;
+  syncFingers();
+  return PixelChar.render(viewBasis('front'),{height:112});
+};
 function drawPixel(P){
   if(pstyle.value==='char'&&window.PixelChar&&PixelChar.ready){
     const scn=pscene.checked&&window.PixelScene;

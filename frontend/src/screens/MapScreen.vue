@@ -17,7 +17,7 @@ import { partsCount as windPartsCount } from '../store/windQuestStore.js'
 
 const router = useRouter()
 function openLightExhibit() { window.location.assign(import.meta.env.BASE_URL + 'exhibits/light/') }
-function openPoseExhibit() { window.location.assign(import.meta.env.BASE_URL + 'exhibits/pose/') }
+function openPoseExhibit() { window.location.assign(import.meta.env.BASE_URL + 'exhibits/light/pixel/index.html') }
 const windParts = computed(() => windPartsCount())
 const mapEl  = ref(null)
 const selected = ref(null)

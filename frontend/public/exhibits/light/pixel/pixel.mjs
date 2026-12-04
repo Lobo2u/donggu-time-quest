@@ -11,7 +11,7 @@ if(valid.includes(params.get('spot'))) $('place').value=params.get('spot');
 const art=$('art'), out=art.getContext('2d');
 const small=Object.assign(document.createElement('canvas'),{width:200,height:160}),g=small.getContext('2d');
 const W=200,H=160, rock='#222942', edge='#172135';
-let currentPose=null, sample=false, isBusy=false, generation=0, model, weatherRun=0, abortWeather, actual=null;
+let currentPose=null, sample=false, isBusy=false, generation=0, model, weatherRun=0, abortWeather, actual=null, studioSprite=null;
 const rpt=(x,y,w,h,c)=>{g.fillStyle=c;g.fillRect(Math.round(x),Math.round(y),Math.round(w),Math.round(h))};
 function line(x,y,X,Y,w,c){let l=Math.max(1,Math.ceil(Math.hypot(X-x,Y-y)));for(let i=0;i<=l;i++)rpt(x+(X-x)*i/l-w/2,y+(Y-y)*i/l-w/2,w,w,c)}
 function tri(x,y,a,b,c,d,fill){g.fillStyle=fill;g.beginPath();g.moveTo(x,y);g.lineTo(a,b);g.lineTo(c,d);g.fill()}
@@ -60,7 +60,9 @@ function person(pose){
 const ko={clear:'맑음',cloud:'흐림',rain:'비',snow:'눈',night:'밤'};
 function draw(){
  const key=$('place').value, sel=$('weather').value, w=sel==='auto'?actual?.kind:sel, night=sel==='auto'?actual?.night:sel==='night';
- scene(key,w,night);if(currentPose)person(currentPose);
+ scene(key,w,night);
+ if(studioSprite){const old=g.imageSmoothingEnabled;g.imageSmoothingEnabled=false;g.drawImage(studioSprite,40,21,120,120);g.imageSmoothingEnabled=old;}
+ else if(currentPose)person(currentPose);
  rpt(0,0,200,3,'#fff0bd');rpt(0,0,3,160,'#fff0bd');rpt(197,0,3,160,'#fff0bd');rpt(0,141,200,19,'#fff0bd');
  rpt(7,7,89,10,'#20304d');rpt(174,7,19,16,'#ffc982');rpt(177,10,13,1,'#a95f67');rpt(177,13,13,1,'#a95f67');rpt(179,16,9,1,'#a95f67');
  out.imageSmoothingEnabled=false;
@@ -111,7 +113,7 @@ async function infer(src){
 }
 async function fileSelected(file){
  if(!file)return;
- const token=++generation;currentPose=null;sample=false;draw();isBusy=true;
+ const token=++generation;currentPose=null;studioSprite=null;sample=false;draw();isBusy=true;
  $('status').textContent='사진을 분석하는 중이에요. 첫 실행은 모델을 불러오는 데 시간이 걸려요.';
  try{
  if(file.size>35*1024*1024)throw Error('large');
@@ -130,9 +132,33 @@ async function fileSelected(file){
 }
 $('shoot').onclick=()=>$('camera').click();$('pick').onclick=()=>$('album').click();
 for(const id of ['camera','album'])$(id).onchange=e=>{const f=e.target.files?.[0];e.target.value='';fileSelected(f)};
-$('sample').onclick=()=>{++generation;isBusy=false;sample=true;currentPose=preset;$('status').textContent='예시 포즈예요. 직접 찍으면 사진 속 자세로 바뀝니다.';draw()};
+$('sample').onclick=()=>{++generation;isBusy=false;studioSprite=null;sample=true;currentPose=preset;$('status').textContent='예시 포즈예요. 직접 찍으면 사진 속 자세로 바뀝니다.';draw()};
 $('place').onchange=$('weather').onchange=weather;
 const filename=()=> '동구ON_픽셀엽서_'+spots[$('place').value][0]+'_128x128.png';
 $('save').onclick=()=>{if(!currentPose||isBusy)return;art.toBlob(blob=>{if(!blob)return;const u=URL.createObjectURL(blob);const a=document.createElement('a');a.href=u;a.download=filename();document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),15000)},'image/png')};
 if(navigator.share&&navigator.canShare){$('share').hidden=false;$('share').onclick=()=>{if(!currentPose)return;const bytes=Uint8Array.from(atob(art.toDataURL('image/png').split(',')[1]),c=>c.charCodeAt(0));const f=new File([bytes],filename(),{type:'image/png'});if(navigator.canShare({files:[f]})) navigator.share({files:[f],title:'동구 픽셀 엽서'}).catch(e=>{if(e.name!=='AbortError')$('status').textContent='공유되지 않았어요. PNG 저장을 이용해 주세요.'});else $('status').textContent='이 브라우저에서는 PNG 저장을 이용해 주세요.'}};
+const studio=$('poseStudio'),frame=$('poseFrame');
+let waitingStudio=false,studioSession=0;
+$('openStudio').onclick=()=>{
+ if(studio.open)return;
+ ++studioSession;waitingStudio=false;
+ frame.src='../../pose/index.html?postcard=1';
+ studio.showModal();
+};
+$('closeStudio').onclick=()=>studio.close();
+studio.addEventListener('close',()=>{++studioSession;waitingStudio=false;frame.removeAttribute('src');$('openStudio').focus()});
+window.addEventListener('message',async e=>{
+ if(!studio.open||waitingStudio||e.origin!==location.origin||e.source!==frame.contentWindow||e.data?.type!=='donggu:postcard-pose')return;
+ waitingStudio=true;
+ const session=studioSession;
+ const {png}=e.data;
+ if(typeof png!=='string'||png.length>180000||!/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(png)){waitingStudio=false;return;}
+ const img=new Image(); img.src=png;
+ try{await img.decode()}catch{if(session===studioSession)waitingStudio=false;return}
+ if(!studio.open||!waitingStudio||session!==studioSession)return;
+ if(img.naturalWidth!==128||img.naturalHeight!==128){waitingStudio=false;return}
+ ++generation;isBusy=false;sample=false;studioSprite=img;currentPose={label:'웹캠 포즈'};
+ $('status').textContent='웹캠 포즈를 가져왔어요. 장소와 날씨를 바꾸거나 엽서를 저장할 수 있어요.';
+ studio.close();draw();
+});
 draw();weather();
