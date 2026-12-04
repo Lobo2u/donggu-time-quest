@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>동구ON 픽셀 셀카</title>
+<meta name="theme-color" content="#2f9ee8">
+<meta name="description" content="웹캠으로 포즈를 인식해 내 캐릭터를 128×128 픽셀아트로 찍는 동구ON 전시">
+<style>
+:root{--bg:#f4f2ee;--panel:#fff;--ink:#222;--mute:#777;--line:#ddd;--acc:#e8643c}
+@media(prefers-color-scheme:dark){:root{--bg:#1d1d1f;--panel:#2a2a2d;--ink:#eee;--mute:#999;--line:#444;--acc:#ff7b52}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:14px/1.4 system-ui,-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif}
+#app{display:flex;height:100%}
+#view{flex:1;position:relative;min-width:0}
+canvas{display:block;width:100%;height:100%}
+#hint{position:absolute;left:12px;top:10px;font-size:12px;color:var(--mute);pointer-events:none}
+#panel{width:300px;background:var(--panel);border-left:1px solid var(--line);padding:12px;overflow:auto}
+@media(max-width:720px){#app{flex-direction:column}#panel{width:100%;height:46%;border-left:0;border-top:1px solid var(--line)}}
+h3{margin:12px 0 6px;font-size:12px;color:var(--mute);font-weight:600;letter-spacing:.04em}
+.row{display:flex;flex-wrap:wrap;gap:5px}
+button{font:inherit;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:6px;padding:4px 9px;cursor:pointer}
+button:hover{border-color:var(--acc)}
+button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+button:disabled{opacity:.45;cursor:default}
+.sl{display:grid;grid-template-columns:34px 1fr 40px;align-items:center;gap:6px;margin:3px 0}
+.sl input{width:100%;accent-color:var(--acc)}
+.sl output{text-align:right;color:var(--mute);font-variant-numeric:tabular-nums}
+label.ck{display:flex;gap:6px;align-items:center;margin:6px 0}
+textarea{width:100%;height:56px;font:11px monospace;background:transparent;color:var(--ink);border:1px solid var(--line);border-radius:6px}
+#camwrap{position:relative;margin:6px 0;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:#111;aspect-ratio:4/3;display:none}
+#camwrap video,#camwrap canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#camwrap.mirror video,#camwrap.mirror canvas{transform:scaleX(-1)}
+.back{display:inline-block;margin:0 0 4px;color:var(--acc);text-decoration:none;font-weight:600}
+#camstat{font-size:12px;color:var(--mute);min-height:1.4em}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="view"><canvas id="c"></canvas><div id="hint">몸을 직접 드래그해서 포즈 · 빈 곳 드래그: 시점 회전 · 휠/핀치: 확대</div></div>
+  <div id="panel">
+    <a class="back" href="../../#/map">← 동구ON 지도</a>
+    <h3>웹캠 포즈 인식 (MediaPipe)</h3>
+    <div class="row">
+      <button id="camstart">카메라 시작</button>
+      <button id="camcap" disabled>캡처(고정)</button>
+      <button id="camflip" title="전면/후면 카메라 전환">전환</button>
+      <select id="cammodel"><option value="lite">lite</option><option value="full" selected>full</option><option value="heavy">heavy</option></select>
+    </div>
+    <div id="camwrap" class="mirror"><video id="camvid" playsinline muted></video><canvas id="camov"></canvas></div>
+    <div id="camstat">꺼짐</div>
+    <div class="row" style="margin:6px 0"><select id="camlegs"><option value="auto" selected>하체: 자동 (안 보이면 앉기)</option><option value="stand">하체: 자동 (안 보이면 서기 · 셀카)</option><option value="sit">하체: 앉기 고정</option><option value="track">하체: 보일 때만 추적</option></select></div>
+    <label class="ck"><input type="checkbox" id="cammirror" checked> 거울 모드 (내 오른팔 → 화면 오른쪽 팔)</label>
+    <label class="ck"><input type="checkbox" id="camcol" checked> 웹캠에도 충돌 방지 적용</label>
+    <label class="ck"><input type="checkbox" id="camhands" checked> 손가락 인식 (접힘 → 픽셀아트 손 모양)</label>
+    <div class="sl"><span>평활</span><input type="range" id="camsmooth" min="0" max="0.95" step="0.05" value="0.6"><output>0.6</output></div>
+    <div class="row"><label class="ck" style="margin:0"><button id="imgbtn">사진으로 인식</button></label><input type="file" id="imgfile" accept="image/*" hidden></div>
+    <h3>프리셋</h3>
+    <div class="row" id="presets"></div>
+    <h3>관절 선택</h3>
+    <div class="row" id="joints"></div>
+    <h3 id="jt">선택: -</h3>
+    <div id="sliders"></div>
+    <h3>전체</h3>
+    <div class="sl"><span>회전</span><input type="range" id="rootRot" min="-180" max="180" value="0"><output></output></div>
+    <div class="sl"><span>높이</span><input type="range" id="rootH" min="0" max="150" value="95"><output></output></div>
+    <label class="ck"><input type="checkbox" id="snap" checked> 바닥에 자동으로 붙이기</label>
+    <label class="ck"><input type="checkbox" id="lim" checked> 사람 관절 가동범위로 제한</label>
+    <h3>배경</h3>
+    <label class="ck"><input type="checkbox" id="envck" checked> 로우폴리 디오라마 배경</label>
+    <label class="ck"><input type="checkbox" id="wire"> 배경을 와이어프레임 메쉬로 보기</label>
+    <h3>졸라맨 스켈레턴 → 2D 픽셀</h3>
+    <label class="ck"><input type="checkbox" id="stickck"> 졸라맨 뼈대 보기</label>
+    <label class="ck"><input type="checkbox" id="hidebody"> 몸 숨기기(뼈대만)</label>
+    <label class="ck"><input type="checkbox" id="axesck" checked> 선택 관절 XYZ 축 (빨강 X · 초록 Y · 파랑 Z)</label>
+    <div class="row" style="margin:6px 0">
+      <select id="pview"><option value="front">정면</option><option value="side">측면</option><option value="back">뒷면</option><option value="cam">현재 시점</option></select>
+      <select id="pgrid"><option>32</option><option>48</option><option>64</option><option selected>128</option></select>
+      <select id="pstyle"><option value="char" selected>캐릭터</option><option value="stick">졸라맨</option></select>
+    </div>
+    <div class="row" style="margin:0 0 6px">
+      <label class="ck" style="margin:0"><input type="checkbox" id="pscene" checked> 배경</label>
+      <select id="pframe"><option value="full" selected>전신</option><option value="selfie">셀카(상반신)</option></select>
+      <select id="psize" title="전신일 때 캐릭터 키(px)"><option>40</option><option>48</option><option selected>56</option><option>64</option><option>80</option></select>
+      <button id="preroll">배경 재배치</button>
+    </div>
+    <div class="row" style="margin:0 0 6px">
+      <span style="font-size:12px;opacity:.75">손 모양</span>
+      <select id="handL" title="캐릭터 왼손"><option value="auto" selected>왼손: 카메라</option><option value="open">왼손: 펴기</option><option value="fist">왼손: 주먹</option><option value="peace">왼손: 브이</option><option value="thumb">왼손: 엄지척</option><option value="point">왼손: 검지</option></select>
+      <select id="handR" title="캐릭터 오른손"><option value="auto" selected>오른손: 카메라</option><option value="open">오른손: 펴기</option><option value="fist">오른손: 주먹</option><option value="peace">오른손: 브이</option><option value="thumb">오른손: 엄지척</option><option value="point">오른손: 검지</option></select>
+    </div>
+    <canvas id="px" width="48" height="48" style="width:100%;aspect-ratio:1;image-rendering:pixelated;border:1px solid var(--line);border-radius:6px;background:#f4f2ee"></canvas>
+    <div class="row"><button id="pngsave">PNG 저장</button><button id="mirror">좌우 반전</button><button id="reset">초기화</button></div>
+    <h3>포즈 저장 / 불러오기 (JSON)</h3>
+    <textarea id="json"></textarea>
+    <div class="row" style="margin-top:5px"><button id="copy">복사</button><button id="load">불러오기</button></div>
+  </div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.147.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+const THREE_=THREE;
+const canvas=document.getElementById('c'),view=document.getElementById('view');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:true,alpha:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(40,1,.05,400);
+camera.position.set(1.6,1.3,3.2);
+const controls=new THREE.OrbitControls(camera,canvas);
+controls.target.set(0,.85,0);controls.enableDamping=true;controls.update();
+scene.add(new THREE.HemisphereLight(0xd6ecff,0x6f9a4e,.55));
+const dl=new THREE.DirectionalLight(0xffd9a3,1.15);dl.position.set(10,16,8);dl.castShadow=true;// 따뜻한 햇빛
+dl.shadow.mapSize.set(2048,2048);Object.assign(dl.shadow.camera,{left:-26,right:26,top:26,bottom:-26,near:1,far:60});dl.shadow.bias=-.0005;dl.shadow.normalBias=.03;
+scene.add(dl);
+const grid=new THREE.GridHelper(6,24,0x999999,0xcccccc);grid.material.opacity=.5;grid.material.transparent=true;scene.add(grid);
+const floor=new THREE.Mesh(new THREE.PlaneGeometry(6,6),new THREE.ShadowMaterial({opacity:.18}));
+floor.rotation.x=-Math.PI/2;floor.position.y=.001;floor.receiveShadow=true;scene.add(floor);
+
+const bodyMat=new THREE.MeshStandardMaterial({color:0xf4d29c,roughness:.8,flatShading:true});
+const olMat=new THREE.MeshBasicMaterial({color:0x3a2416,side:THREE.BackSide});
+const lnMat=new THREE.LineBasicMaterial({color:0x1a1a1a});
+const jointMat=new THREE.MeshStandardMaterial({color:0xc8743f,roughness:.7,flatShading:true});
+const selMat=new THREE.MeshStandardMaterial({color:0x2fb4e8,roughness:.5,emissive:0x0a3550,flatShading:true});
+const root=new THREE.Group();scene.add(root);
+const J={};          // joint groups
+const jointMeshes=[];
+function mesh(geo,mat,parent,x=0,y=0,z=0){const m=new THREE.Mesh(geo,mat);m.position.set(x,y,z);m.castShadow=true;parent.add(m);
+  if(mat===bodyMat){const o=new THREE.Mesh(geo,olMat);o.scale.setScalar(1.06);o.userData.ol=true;m.add(o)}
+  return m}
+function ring(m,rad,plane){const p=[];for(let i=0;i<64;i++){const a=i/64*Math.PI*2,c=Math.cos(a)*rad*1.01,s=Math.sin(a)*rad*1.01;p.push(plane==='h'?new THREE.Vector3(c,0,s):new THREE.Vector3(0,c,s))}
+  const l=new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(p),lnMat);l.userData.ol=true;m.add(l)}
+function joint(name,parent,x,y,z,r){
+  const g=new THREE.Group();g.position.set(x,y,z);parent.add(g);J[name]=g;
+  const s=mesh(new THREE.IcosahedronGeometry(r,0),jointMat,g);s.userData.joint=name;jointMeshes.push(s);g.userData.sphere=s;
+  return g;
+}
+function limb(g,len,r){const l=Math.max(len-2*r,.01);mesh(new THREE.CapsuleGeometry(r,l,1,6),bodyMat,g,0,-len/2,0)}
+
+const pelvis=joint('pelvis',root,0,0,0,.05);
+pelvis.userData.sphere.visible=false;jointMeshes.pop();
+mesh(new THREE.IcosahedronGeometry(.13,1),bodyMat,pelvis,0,0,0).scale.set(1.15,.8,.8);
+const spine=joint('spine',pelvis,0,.06,0,.045);
+const chest=mesh(new THREE.IcosahedronGeometry(.15,1),bodyMat,spine,0,.28,0);chest.scale.set(1.45,1.1,.8);
+const waist=mesh(new THREE.CylinderGeometry(.13,.13,.2,8),bodyMat,spine,0,.1,0);waist.scale.set(1.15,1,.8);
+const neck=joint('neck',spine,0,.5,0,.04);
+mesh(new THREE.CylinderGeometry(.035,.04,.08,6),bodyMat,neck,0,.04,0);
+const head=mesh(new THREE.IcosahedronGeometry(.13,1),bodyMat,neck,0,.2,0);head.scale.set(.92,1.1,1);
+const SIDES={L:1,R:-1};
+for(const k in SIDES){
+  const s=SIDES[k];
+  const sh=joint('shoulder'+k,spine,s*.32,.42,0,.065);limb(sh,.3,.052);
+  const el=joint('elbow'+k,sh,0,-.3,0,.04);limb(el,.27,.044);
+  const wr=joint('wrist'+k,el,0,-.27,0,.03);
+  const hand=mesh(new THREE.IcosahedronGeometry(.055,0),bodyMat,wr,0,-.06,0);hand.scale.set(.8,1.4,.7);
+  const hp=joint('hip'+k,pelvis,s*.1,-.06,0,.065);limb(hp,.42,.068);
+  const kn=joint('knee'+k,hp,0,-.42,0,.05);limb(kn,.4,.052);
+  const an=joint('ankle'+k,kn,0,-.4,0,.04);
+  const ft=mesh(new THREE.BoxGeometry(.09,.07,.2),bodyMat,an,0,-.035,.05);ft.rotation.y=s*.3;
+}
+// angles in degrees: [x,y,z]
+const NAMES={pelvis:'골반',spine:'척추/상체',neck:'목/머리',shoulderL:'왼쪽 어깨',elbowL:'왼쪽 팔꿈치',wristL:'왼쪽 손목',hipL:'왼쪽 고관절',kneeL:'왼쪽 무릎',ankleL:'왼쪽 발목',shoulderR:'오른쪽 어깨',elbowR:'오른쪽 팔꿈치',wristR:'오른쪽 손목',hipR:'오른쪽 고관절',kneeR:'오른쪽 무릎',ankleR:'오른쪽 발목'};
+const ORDER=['spine','neck','shoulderL','elbowL','wristL','hipL','kneeL','ankleL','shoulderR','elbowR','wristR','hipR','kneeR','ankleR','pelvis'];
+const state={rootRot:0,rootH:.95,snap:true,pose:{}};
+function zero(){const p={};ORDER.forEach(n=>p[n]=[0,0,0]);return p}
+state.pose=zero();
+function sym(p,base,L,R){ // set side pairs mirrored
+  L=L||[0,0,0];R=R||[L[0],-L[1],-L[2]];p[base+'L']=L;p[base+'R']=R}
+const PRESETS={
+ '기본(A포즈)':()=>{const p=zero();sym(p,'shoulder',[0,0,14]);sym(p,'elbow',[-8,0,0]);return p},
+ 'T포즈':()=>{const p=zero();sym(p,'shoulder',[0,0,90]);return p},
+ '걷기':()=>{const p=zero();p.hipL=[-25,0,0];p.kneeL=[8,0,0];p.hipR=[18,0,0];p.kneeR=[30,0,0];p.shoulderL=[22,0,10];p.shoulderR=[-22,0,-10];sym(p,'elbow',[-20,0,0]);p.spine=[3,0,0];return p},
+ '달리기':()=>{const p=zero();p.spine=[18,0,0];p.hipL=[-75,0,0];p.kneeL=[100,0,0];p.hipR=[25,0,0];p.kneeR=[30,0,0];p.shoulderL=[45,0,12];p.shoulderR=[-50,0,-12];sym(p,'elbow',[-95,0,0]);p.neck=[-10,0,0];return p},
+ '앉기':()=>{const p=zero();sym(p,'hip',[-90,0,0]);sym(p,'knee',[90,0,0]);sym(p,'shoulder',[-25,0,8]);sym(p,'elbow',[-50,0,0]);return p},
+ '손 흔들기':()=>{const p=zero();p.shoulderL=[0,0,150];p.elbowL=[0,0,0];p.shoulderR=[0,0,-12];p.elbowR=[-8,0,0];return p},
+ '만세':()=>{const p=zero();sym(p,'shoulder',[0,0,165]);return p},
+ '가리키기':()=>{const p=zero();p.shoulderR=[-90,-20,-5];p.shoulderL=[0,0,12];p.spine=[0,-12,0];p.neck=[0,-15,0];return p},
+ '공격 자세':()=>{const p=zero();p.spine=[12,20,0];p.hipL=[-45,0,12];p.kneeL=[50,0,0];p.hipR=[25,0,-18];p.kneeR=[30,0,0];p.shoulderL=[-60,0,10];p.elbowL=[-100,0,0];p.shoulderR=[-70,0,-10];p.elbowR=[-110,0,0];return p},
+};
+const pr=document.getElementById('presets');
+for(const n in PRESETS){const b=document.createElement('button');b.textContent=n;b.onclick=()=>{state.pose=PRESETS[n]();state.rootRot=0;apply();syncUI()};pr.appendChild(b)}
+
+let sel='shoulderL';
+const jb=document.getElementById('joints'),sliders=document.getElementById('sliders'),jt=document.getElementById('jt');
+ORDER.slice(0,-1).forEach(n=>{const b=document.createElement('button');b.textContent=NAMES[n];b.dataset.n=n;b.onclick=()=>select(n);jb.appendChild(b)});
+const AX=['X','Y','Z'];
+const sl=[];
+AX.forEach((a,i)=>{
+  const d=document.createElement('div');d.className='sl';
+  d.innerHTML=`<span>${a}</span><input type="range" min="-180" max="180" step="1" value="0"><output>0°</output>`;
+  const inp=d.querySelector('input'),out=d.querySelector('output');
+  inp.oninput=()=>{state.pose[sel][i]=+inp.value;out.textContent=inp.value+'°';apply(true)};
+  sliders.appendChild(d);sl.push({inp,out});
+});
+function select(n){
+  sel=n;jt.textContent='선택: '+NAMES[n];
+  [...jb.children].forEach(b=>b.classList.toggle('on',b.dataset.n===n));
+  jointMeshes.forEach(m=>m.material=m.userData.joint===n?selMat:jointMat);
+  syncUI();
+}
+function syncUI(){
+  const v=state.pose[sel],l=limFor(sel);sl.forEach((s,i)=>{s.inp.min=l[i][0];s.inp.max=l[i][1];s.inp.value=v[i];s.out.textContent=Math.round(v[i])+'°'});
+  rr.value=state.rootRot;rr.nextElementSibling.textContent=Math.round(state.rootRot)+'°';
+  rh.value=Math.round(state.rootH*100);rh.nextElementSibling.textContent=rh.value+'cm';
+  rh.disabled=state.snap;
+  document.getElementById('json').value=JSON.stringify({rootRot:state.rootRot,pose:state.pose});
+}
+const rr=document.getElementById('rootRot'),rh=document.getElementById('rootH'),sn=document.getElementById('snap');
+rr.oninput=()=>{state.rootRot=+rr.value;apply();syncUI()};
+rh.oninput=()=>{state.rootH=rh.value/100;apply();syncUI()};
+sn.onchange=()=>{state.snap=sn.checked;apply();syncUI()};
+document.getElementById('reset').onclick=()=>{state.pose=PRESETS['기본(A포즈)']();state.rootRot=0;apply();syncUI()};
+document.getElementById('mirror').onclick=()=>{
+  const p=state.pose,q=zero();
+  for(const b of ['shoulder','elbow','wrist','hip','knee','ankle']){
+    const l=p[b+'L'],r=p[b+'R'];q[b+'L']=[r[0],-r[1],-r[2]];q[b+'R']=[l[0],-l[1],-l[2]];
+  }
+  for(const n of ['spine','neck','pelvis']){const v=p[n];q[n]=[v[0],-v[1],-v[2]]}
+  state.pose=q;state.rootRot=-state.rootRot;apply();syncUI();
+};
+document.getElementById('copy').onclick=async()=>{const t=document.getElementById('json');t.select();try{await navigator.clipboard.writeText(t.value)}catch(e){}};
+document.getElementById('load').onclick=()=>{
+  try{const o=JSON.parse(document.getElementById('json').value);
+    const p=zero();for(const n in p)if(o.pose&&Array.isArray(o.pose[n]))p[n]=o.pose[n].map(Number);
+    state.pose=p;state.rootRot=+o.rootRot||0;apply();syncUI();
+  }catch(e){document.getElementById('json').value='형식 오류'}
+};
+// joint limits (degrees) for the LEFT side / center; right side is mirrored (y,z negated)
+const LIM={
+  spine:[[-30,60],[-45,45],[-30,30]],
+  neck:[[-45,50],[-70,70],[-35,35]],
+  pelvis:[[-20,20],[-20,20],[-15,15]],
+  shoulder:[[-180,180],[-180,180],[-180,180]],
+  elbow:[[-150,0],[-60,60],[-5,5]],
+  wrist:[[-70,70],[-30,30],[-25,25]],
+  hip:[[-180,180],[-180,180],[-180,180]],
+  knee:[[0,140],[-5,5],[-3,3]],
+  ankle:[[-20,45],[-25,25],[-20,20]]
+};
+let limOn=true;
+function limFor(n){
+  const R=/R$/.test(n)&&n!=='pelvis',b=LIM[n.replace(/[LR]$/,'')]||LIM[n];
+  if(!limOn)return [[-180,180],[-180,180],[-180,180]];
+  return b.map((r,i)=>R&&i>0?[-r[1],-r[0]]:r);
+}
+const D=Math.PI/180;
+// ball joints (shoulder/hip): limit the bone DIRECTION (swing) and the axial twist separately
+const DOWN=new THREE.Vector3(0,-1,0),UPY=new THREE.Vector3(0,1,0);
+function renorm(d,fixed,a,b){ // keep component `fixed`, rescale a,b so |d|=1
+  const r=Math.hypot(d[a],d[b])||1e-6,k=Math.sqrt(Math.max(0,1-d[fixed]*d[fixed]))/r;d[a]*=k;d[b]*=k;
+}
+function clampDir(base,d){
+  for(let it=0;it<3;it++){
+    if(base==='shoulder'){
+      if(d.x<-.5){d.x=-.5;renorm(d,'x','y','z')}                       // can't cross the chest midline
+      const t=Math.min(1,Math.max(0,(d.y+.2)/.6)),s=t*t*(3-2*t),zmax=.87+(.15-.87)*s; // back reach: 60° hanging, ~none overhead
+      if(d.z<-zmax){d.z=-zmax;renorm(d,'z','x','y')}                   // 앞쪽은 +z, 뒤로 뻗기만 제한
+    }else{
+      if(d.x<-.42){d.x=-.42;renorm(d,'x','y','z')}                     // adduction ≈25°
+      if(d.x>.77){d.x=.77;renorm(d,'x','y','z')}                       // abduction ≈50°
+      if(d.z<-.42){d.z=-.42;renorm(d,'z','x','y')}                     // extension(뒤로) ≈25°
+    }
+  }
+}
+function projectBall(n,v){
+  const q=new THREE.Quaternion().setFromEuler(new THREE.Euler(v[0]*D,v[1]*D,v[2]*D,'XYZ'));
+  if(!limOn)return q;
+  const base=n.replace(/[LR]$/,''),twMax=(base==='shoulder'?85:40)*D;
+  const tw=new THREE.Quaternion(0,q.y,0,q.w);if(tw.w<0){tw.x=-tw.x;tw.y=-tw.y;tw.z=-tw.z;tw.w=-tw.w}
+  const l=Math.hypot(tw.y,tw.w)||1;tw.y/=l;tw.w/=l;
+  let ang=2*Math.atan2(tw.y,tw.w);ang=Math.min(twMax,Math.max(-twMax,ang));
+  const sw=q.clone().multiply(tw.clone().invert());
+  const d=DOWN.clone().applyQuaternion(sw),sx=/R$/.test(n)?-1:1;
+  d.x*=sx;clampDir(base,d);d.x*=sx;d.normalize();
+  return new THREE.Quaternion().setFromUnitVectors(DOWN,d).multiply(new THREE.Quaternion().setFromAxisAngle(UPY,ang));
+}
+// ---- collision: reject moves where limbs penetrate the torso, head or each other ----
+let lastGood=null;
+const clamp01=x=>Math.min(1,Math.max(0,x));
+function wp(n){return J[n].getWorldPosition(new THREE.Vector3())}
+function segDist(p1,q1,p2,q2){
+  const d1=q1.clone().sub(p1),d2=q2.clone().sub(p2),r=p1.clone().sub(p2);
+  const a=d1.dot(d1),e=d2.dot(d2),f=d2.dot(r),c=d1.dot(r),b=d1.dot(d2),den=a*e-b*b;
+  let s=den>1e-9?clamp01((b*f-c*e)/den):0,t=(b*s+f)/e;
+  if(t<0){t=0;s=clamp01(-c/a)}else if(t>1){t=1;s=clamp01((b-c)/a)}
+  return p1.clone().addScaledVector(d1,s).distanceTo(p2.clone().addScaledVector(d2,t));
+}
+function inEll(p,cx,cy,cz,rx,ry,rz,r){const m=r*.8;return ((p.x-cx)/(rx+m))**2+((p.y-cy)/(ry+m))**2+((p.z-cz)/(rz+m))**2<1}
+function collides(skipArmLeg){
+  root.updateMatrixWorld(true);
+  const caps=[];
+  for(const k of ['L','R']){
+    const S=wp('shoulder'+k),E=wp('elbow'+k),W=wp('wrist'+k),H=wp('hip'+k),K=wp('knee'+k),A=wp('ankle'+k);
+    const tip=W.clone().add(W.clone().sub(E).normalize().multiplyScalar(.12));
+    caps.push({c:'a'+k,a:S,b:E,r:.052},{c:'a'+k,a:E,b:tip,r:.044},{c:'l'+k,a:H,b:K,r:.068},{c:'l'+k,a:K,b:A,r:.052});
+  }
+  for(let i=0;i<caps.length;i++)for(let j=i+1;j<caps.length;j++){
+    if(caps[i].c===caps[j].c)continue;
+    if(skipArmLeg&&caps[i].c[0]!==caps[j].c[0])continue;
+    if(segDist(caps[i].a,caps[i].b,caps[j].a,caps[j].b)<(caps[i].r+caps[j].r)*.8)return true;
+  }
+  for(const c of caps){
+    if(c.c[0]!=='a')continue;
+    for(let t=0;t<=1.001;t+=.125){
+      const p=c.a.clone().lerp(c.b,t);
+      const ps=spine.worldToLocal(p.clone());
+      if(inEll(ps,0,.28,0,.218,.165,.12,c.r)||inEll(ps,0,.1,0,.15,.1,.104,c.r))return true;
+      if(inEll(pelvis.worldToLocal(p.clone()),0,0,0,.15,.104,.104,c.r))return true;
+      if(inEll(neck.worldToLocal(p.clone()),0,.2,0,.12,.145,.13,c.r))return true;
+    }
+  }
+  return false;
+}
+function apply(check,skipArmLeg){
+  applyRaw();
+  if(check&&limOn&&lastGood&&collides(skipArmLeg)){
+    state.pose=JSON.parse(JSON.stringify(lastGood.pose));state.rootRot=lastGood.rootRot;
+    applyRaw();syncUI();return false;
+  }
+  lastGood={pose:JSON.parse(JSON.stringify(state.pose)),rootRot:state.rootRot};
+  return true;
+}
+// apply one joint's angles (with limits) to its Three.js group
+function applyJoint(n){
+  const v=state.pose[n];
+  if(/^(shoulder|hip)/.test(n)){
+    const q=projectBall(n,v);J[n].quaternion.copy(q);
+    const eu=new THREE.Euler().setFromQuaternion(q,'XYZ');
+    state.pose[n]=[eu.x/D,eu.y/D,eu.z/D].map(a=>Math.round(a*10)/10);return;
+  }
+  const l=limFor(n);for(let i=0;i<3;i++)v[i]=Math.min(l[i][1],Math.max(l[i][0],v[i]));
+  J[n].rotation.set(v[0]*D,v[1]*D,v[2]*D);
+}
+function applyRaw(){
+  for(const n of ORDER)applyJoint(n);
+  root.rotation.y=state.rootRot*D;
+  root.position.set(0,state.rootH,0);
+  if(state.snap){
+    root.updateMatrixWorld(true);
+    const b=new THREE.Box3();
+    root.traverse(o=>{if(o.isMesh&&o.visible&&!o.userData.ol)b.expandByObject(o)});
+    root.position.y-=b.min.y;
+  }
+}
+// click to select joints
+let down=null;
+canvas.addEventListener('pointerdown',e=>down=[e.clientX,e.clientY]);
+canvas.addEventListener('pointerup',e=>{
+  if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>4)return;
+  const r=canvas.getBoundingClientRect();
+  const ndc=new THREE.Vector2((e.clientX-r.left)/r.width*2-1,-((e.clientY-r.top)/r.height*2-1));
+  const rc=new THREE.Raycaster();rc.setFromCamera(ndc,camera);
+  const h=rc.intersectObjects(jointMeshes,false)[0];
+  if(h)select(h.object.userData.joint);
+});
+// ---- environment: low-poly diorama (procedural, flat-shaded, no image textures) ----
+const env=new THREE.Group();scene.add(env);
+const SKY=0x9fd6f2,FOG_NEAR=28,FOG_FAR=120;
+scene.background=new THREE.Color(SKY);scene.fog=new THREE.Fog(SKY,FOG_NEAR,FOG_FAR);
+controls.maxDistance=45;
+let seed=7;const rnd=()=>{seed=(seed*16807)%2147483647;return seed/2147483647};
+const sstep=(a,b,x)=>{const t=Math.min(1,Math.max(0,(x-a)/(b-a)));return t*t*(3-2*t)};
+const lp=(color,o)=>new THREE.MeshStandardMaterial(Object.assign({color,flatShading:true,roughness:.85,metalness:0},o));
+const sh=m=>{m.castShadow=true;m.receiveShadow=true;return m};
+// 같은 위치의 정점은 같은 만큼 밀어서(틈 없이) 울퉁불퉁하게
+function jitter(g,amt){
+  const p=g.attributes.position,off=new Map();
+  for(let i=0;i<p.count;i++){
+    const k=p.getX(i).toFixed(3)+','+p.getY(i).toFixed(3)+','+p.getZ(i).toFixed(3);
+    if(!off.has(k))off.set(k,[(rnd()-.5)*amt,(rnd()-.5)*amt,(rnd()-.5)*amt]);
+    const o=off.get(k);p.setXYZ(i,p.getX(i)+o[0],p.getY(i)+o[1],p.getZ(i)+o[2]);
+  }
+  g.computeVertexNormals();return g;
+}
+function noise(x,z){return Math.sin(x*.07)*Math.cos(z*.08)+.55*Math.sin(x*.19+1.3)*Math.sin(z*.17+.7)+.25*Math.sin(x*.43+z*.39)}
+// 가운데(반경 ~20)는 완만한 초원, 바깥은 산
+function heightAt(x,z){const d=Math.hypot(x,z),n=(noise(x,z)+1.6)/3.4;
+  return Math.pow(Math.max(n,0),1.6)*30*sstep(28,70,d)+.35*Math.sin(x*.3)*Math.cos(z*.27)*sstep(5,12,d)-.05}
+(function terrain(){
+  const g=new THREE.PlaneGeometry(240,240,90,90);g.rotateX(-Math.PI/2);
+  const p=g.attributes.position,col=new Float32Array(p.count*3),c=new THREE.Color();
+  const G1=new THREE.Color(0x8fd45e),G2=new THREE.Color(0x4fae55),R=new THREE.Color(0xb39478),S=new THREE.Color(0xffffff);
+  for(let i=0;i<p.count;i++){
+    const y=heightAt(p.getX(i),p.getZ(i));p.setY(i,y);
+    c.copy(G1).lerp(G2,sstep(0,6,y)+.25*rnd());
+    if(y>6)c.lerp(R,sstep(6,13,y));if(y>15)c.lerp(S,sstep(15,19,y));
+    col.set([c.r,c.g,c.b],i*3);
+  }
+  g.setAttribute('color',new THREE.BufferAttribute(col,3));g.computeVertexNormals();
+  const m=new THREE.Mesh(g,lp(0xffffff,{vertexColors:true,roughness:1}));m.receiveShadow=true;env.add(m);
+})();
+// 배치 도우미: 가운데 마네킹 자리(반경 4)는 비워둔다
+const taken=[];
+function spot(rMin,rMax,clear){
+  for(let t=0;t<60;t++){
+    const a=rnd()*Math.PI*2,r=rMin+rnd()*(rMax-rMin),x=Math.cos(a)*r,z=Math.sin(a)*r;
+    if(taken.every(([tx,tz,tr])=>Math.hypot(x-tx,z-tz)>tr+clear)){taken.push([x,z,clear]);return [x,heightAt(x,z),z]}
+  }
+  return null;
+}
+const sway=[],blades=[],clouds=[];
+const M={trunk:lp(0x8a5a3b),pine:[lp(0x2f9e5b),lp(0x3fb86a)],leaf:[lp(0x7fd34e),lp(0xf2a541),lp(0xe46a4f)],
+  rock:[lp(0x9aa5b1),lp(0xb7a48d)],wall:[lp(0xfff1d6),lp(0xffc9a8),lp(0xbfe3f2),lp(0xf7e08a)],
+  roof:[lp(0xe0533d),lp(0x3f7cc7),lp(0xf28c38)],door:lp(0x6b4226),white:lp(0xf6f3ee),cloud:lp(0xffffff,{roughness:1,emissive:0x222222})};
+// 집
+function house(x,y,z){
+  const g=new THREE.Group(),w=1.6+rnd()*1.2,d=1.6+rnd()*1,h=1.3+rnd()*.8;
+  const body=sh(new THREE.Mesh(new THREE.BoxGeometry(w,h,d),M.wall[Math.floor(rnd()*4)]));body.position.y=h/2;g.add(body);
+  const roof=sh(new THREE.Mesh(new THREE.ConeGeometry(Math.hypot(w,d)/2*1.08,1+rnd()*.6,4),M.roof[Math.floor(rnd()*3)]));
+  roof.position.y=h+roof.geometry.parameters.height/2;roof.rotation.y=Math.PI/4;roof.scale.set(w/Math.hypot(w,d)*1.41,1,d/Math.hypot(w,d)*1.41);g.add(roof);
+  const door=new THREE.Mesh(new THREE.BoxGeometry(.4,.7,.05),M.door);door.position.set(0,.35,d/2+.02);g.add(door);
+  g.position.set(x,y-.05,z);g.rotation.y=Math.atan2(-x,-z)+(rnd()-.5)*.6;env.add(g);
+}
+// 나무 (침엽수 / 둥근 나무)
+function tree(x,y,z){
+  const g=new THREE.Group(),s=.8+rnd()*.7;
+  const tr=sh(new THREE.Mesh(new THREE.CylinderGeometry(.09*s,.14*s,.8*s,5),M.trunk));tr.position.y=.4*s;g.add(tr);
+  const top=new THREE.Group();top.position.y=.75*s;g.add(top);
+  if(rnd()<.55){
+    for(let i=0;i<3;i++){const c=sh(new THREE.Mesh(jitter(new THREE.ConeGeometry((.75-i*.18)*s,(.9-i*.1)*s,6,1),.08*s),M.pine[i%2]));c.position.y=(.35+i*.45)*s;top.add(c)}
+  }else{
+    const c=sh(new THREE.Mesh(jitter(new THREE.IcosahedronGeometry(.6*s,0),.22*s),M.leaf[Math.floor(rnd()*3)]));c.position.y=.45*s;top.add(c);
+  }
+  g.position.set(x,y-.05,z);g.rotation.y=rnd()*6;env.add(g);
+  sway.push({o:top,ph:rnd()*6.28,amp:.03+rnd()*.03});
+}
+function rock(x,y,z){
+  const s=.25+rnd()*.7,m=sh(new THREE.Mesh(jitter(new THREE.IcosahedronGeometry(s,0),s*.45),M.rock[Math.floor(rnd()*2)]));
+  m.scale.y=.55+rnd()*.3;m.position.set(x,y+s*.15,z);m.rotation.y=rnd()*6;env.add(m);
+}
+function windmill(x,y,z){
+  const g=new THREE.Group();
+  const tw=sh(new THREE.Mesh(new THREE.CylinderGeometry(.55,.95,5,6),M.white));tw.position.y=2.5;g.add(tw);
+  const cap=sh(new THREE.Mesh(new THREE.ConeGeometry(.8,1.1,6),M.roof[0]));cap.position.y=5.55;g.add(cap);
+  const hub=new THREE.Group();hub.position.set(0,4.6,.75);g.add(hub);
+  hub.add(sh(new THREE.Mesh(new THREE.CylinderGeometry(.16,.16,.3,6).rotateX(Math.PI/2),M.door)));
+  for(let i=0;i<4;i++){
+    const arm=new THREE.Group();arm.rotation.z=i*Math.PI/2;hub.add(arm);
+    const b=sh(new THREE.Mesh(new THREE.BoxGeometry(.5,2.4,.05),M.wall[0]));b.position.set(.2,1.35,0);arm.add(b);
+    const sp=new THREE.Mesh(new THREE.BoxGeometry(.07,2.6,.07),M.door);sp.position.y=1.3;arm.add(sp);
+  }
+  g.position.set(x,y-.05,z);g.rotation.y=Math.atan2(-x,-z);env.add(g);blades.push(hub);
+}
+function cloud(){
+  const g=new THREE.Group(),n=3+Math.floor(rnd()*3);
+  for(let i=0;i<n;i++){const s=1+rnd()*1.3,m=new THREE.Mesh(jitter(new THREE.IcosahedronGeometry(s,0),s*.25),M.cloud);
+    m.position.set((i-n/2)*1.4,rnd()*.6,(rnd()-.5)*1.2);m.scale.y=.7;g.add(m)}
+  g.position.set((rnd()-.5)*110,15+rnd()*9,-50+rnd()*80);env.add(g);
+  clouds.push({o:g,v:.4+rnd()*.6,ph:rnd()*6.28,y:g.position.y});
+}
+taken.push([0,0,4]);
+{const w=spot(11,15,5);if(w)windmill(...w)}
+for(let i=0;i<6;i++){const p=spot(7,19,3);if(p)house(...p)}
+for(let i=0;i<55;i++){const p=spot(5.5,30,1.1);if(p)tree(...p)}
+for(let i=0;i<28;i++){const p=spot(4.5,26,.8);if(p)rock(...p)}
+for(let i=0;i<8;i++)cloud();
+const calm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+function envTick(t,dt){
+  if(calm||!env.visible)return;
+  for(const s of sway){s.o.rotation.z=Math.sin(t*1.4+s.ph)*s.amp;s.o.rotation.x=Math.sin(t*1.1+s.ph*1.7)*s.amp*.6}
+  for(const b of blades)b.rotation.z+=dt*.9;
+  for(const c of clouds){c.o.position.x+=c.v*dt;if(c.o.position.x>65)c.o.position.x=-65;c.o.position.y=c.y+Math.sin(t*.4+c.ph)*.4}
+}
+document.getElementById('lim').onchange=e=>{limOn=e.target.checked;apply();syncUI()};
+const envck=document.getElementById('envck'),wire=document.getElementById('wire');
+function applyEnv(){
+  env.visible=envck.checked;
+  scene.background=envck.checked?new THREE.Color(SKY):null;
+  scene.fog=envck.checked?new THREE.Fog(SKY,FOG_NEAR,FOG_FAR):null;
+  env.traverse(o=>{if(o.isMesh)[].concat(o.material).forEach(m=>m.wireframe=wire.checked)});
+}
+envck.onchange=wire.onchange=applyEnv;
+
+// ---- stick-figure skeleton (from joint positions) + 2D pixel preview ----
+const V3=THREE.Vector3;
+const stick=new THREE.Group();stick.visible=false;scene.add(stick);
+const stickMat=new THREE.MeshBasicMaterial({color:0x1a1a1a,depthTest:false});
+const BONES=[['pelvis','M'],['M','headB'],['M','shL'],['shL','elL'],['elL','wrL'],['wrL','handL'],['M','shR'],['shR','elR'],['elR','wrR'],['wrR','handR'],['pelvis','hipL'],['hipL','knL'],['knL','anL'],['anL','toeL'],['pelvis','hipR'],['hipR','knR'],['knR','anR'],['anR','toeR']];
+const JPTS=['pelvis','M','shL','elL','wrL','handL','shR','elR','wrR','handR','hipL','knL','anL','toeL','hipR','knR','anR','toeR'];
+const boneMesh=BONES.map(()=>{const m=new THREE.Mesh(new THREE.CylinderGeometry(.012,.012,1,8),stickMat);m.renderOrder=10;stick.add(m);return m});
+const ptMesh=JPTS.map(()=>{const m=new THREE.Mesh(new THREE.SphereGeometry(.022,12,10),stickMat);m.renderOrder=10;stick.add(m);return m});
+const HEAD_C=.2,HEAD_R=.12;
+const headRing=new THREE.Mesh(new THREE.TorusGeometry(HEAD_R,.01,8,40),stickMat);headRing.renderOrder=10;stick.add(headRing);
+const axes=new THREE.AxesHelper(.16);axes.material.depthTest=false;axes.renderOrder=11;
+function pts(){
+  root.updateMatrixWorld(true);
+  const w=n=>J[n].getWorldPosition(new V3()),P={};
+  P.pelvis=w('pelvis');P.head=J.neck.localToWorld(new V3(0,HEAD_C,0));P.headB=J.neck.localToWorld(new V3(0,.06,0));
+  for(const k of ['L','R']){
+    P['sh'+k]=w('shoulder'+k);P['el'+k]=w('elbow'+k);P['wr'+k]=w('wrist'+k);
+    P['hand'+k]=P['wr'+k].clone().add(P['wr'+k].clone().sub(P['el'+k]).normalize().multiplyScalar(.1));
+    P['hip'+k]=w('hip'+k);P['kn'+k]=w('knee'+k);P['an'+k]=w('ankle'+k);
+    P['toe'+k]=J['ankle'+k].localToWorld(new V3(0,-.07,.14));
+  }
+  P.M=P.shL.clone().add(P.shR).multiplyScalar(.5);
+  return P;
+}
+const UPV=new V3(0,1,0);
+function updateStick(P){
+  BONES.forEach(([a,b],i)=>{
+    const d=P[b].clone().sub(P[a]),l=d.length()||1e-6,m=boneMesh[i];
+    m.position.copy(P[a]).addScaledVector(d,.5);m.quaternion.setFromUnitVectors(UPV,d.divideScalar(l));m.scale.set(1,l,1);
+  });
+  JPTS.forEach((n,i)=>ptMesh[i].position.copy(P[n]));
+  headRing.position.copy(P.head);headRing.lookAt(camera.position);
+}
+const gridSel=document.getElementById('pgrid'),viewSel=document.getElementById('pview'),pxc=document.getElementById('px'),pxx=pxc.getContext('2d');
+function plotLine(g,N,x0,y0,x1,y1){
+  const dx=Math.abs(x1-x0),dy=-Math.abs(y1-y0),sx=x0<x1?1:-1,sy=y0<y1?1:-1;let e=dx+dy;
+  for(;;){if(x0>=0&&x0<N&&y0>=0&&y0<N)g[y0*N+x0]=1;if(x0===x1&&y0===y1)break;const e2=2*e;if(e2>=dy){e+=dy;x0+=sx}if(e2<=dx){e+=dx;y0+=sy}}
+}
+function viewBasis(force){
+  const mode=force||viewSel.value;let r,u;
+  if(mode==='front'){r=new V3(1,0,0);u=new V3(0,1,0)}
+  else if(mode==='side'){r=new V3(0,0,-1);u=new V3(0,1,0)}
+  else if(mode==='back'){r=new V3(-1,0,0);u=new V3(0,1,0)}
+  else{r=new V3(1,0,0).applyQuaternion(camera.quaternion);u=new V3(0,1,0).applyQuaternion(camera.quaternion)}
+  return {r,u,b:new V3().crossVectors(r,u)};
+}
+const pstyle=document.getElementById('pstyle'),pscene=document.getElementById('pscene'),psize=document.getElementById('psize');
+let sceneSeed=(Math.random()*1e9)|0;
+const pframe=document.getElementById('pframe');
+// 손가락 접힘 [엄지, 검지, 중지, 약지, 새끼] (1 = 접힘). 캐릭터 기준 L/R. '카메라'면 webcam.js가 채운 FingerAuto 사용
+const HAND_SHAPES={open:[0,0,0,0,0],fist:[1,1,1,1,1],peace:[1,0,0,1,1],thumb:[0,1,1,1,1],point:[1,0,1,1,1]};
+window.FingerAuto={L:[0,0,0,0,0],R:[0,0,0,0,0]};
+function syncFingers(){const o={};for(const k of ['L','R']){const v=document.getElementById('hand'+k).value;o[k]=v==='auto'?FingerAuto[k]:HAND_SHAPES[v]}window.FingerState=o}
+// 셀카는 보통 다리가 안 찍히므로 하체를 '안 보이면 서기'로 (전신으로 돌아가면 원래대로)
+pframe.onchange=()=>{const lg=document.getElementById('camlegs');if(!lg)return;
+  if(pframe.value==='selfie'&&lg.value==='auto')lg.value='stand';else if(pframe.value==='full'&&lg.value==='stand')lg.value='auto';
+  viewSel.disabled=psize.disabled=pframe.value==='selfie'};
+document.getElementById('preroll').onclick=()=>{sceneSeed=(Math.random()*1e9)|0};
+pstyle.onchange=()=>{gridSel.disabled=pstyle.value==='char'};gridSel.disabled=true;
+document.getElementById('pngsave').onclick=()=>pxc.toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);
+  a.download=`pose_${pxc.width}_${viewSel.value}${pstyle.value==='char'&&pframe.value==='selfie'?'_selfie':''}${pscene.checked&&pstyle.value==='char'?'_scene'+sceneSeed:''}.png`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)},'image/png');
+function drawPixel(P){
+  if(pstyle.value==='char'&&window.PixelChar&&PixelChar.ready){
+    const scn=pscene.checked&&window.PixelScene;
+    syncFingers();
+    const selfie=pframe.value==='selfie';
+    // 셀카: 정면 시점, 크게(키 200px) 찍고 머리 위를 맞춰 허리 아래는 잘림
+    let c=PixelChar.render(selfie?viewBasis('front'):viewBasis(),selfie?{height:200,top:6}:{height:scn?+psize.value:120});
+    if(scn)c=PixelScene.compose(c,sceneSeed,selfie);
+    if(pxc.width!==c.width){pxc.width=c.width;pxc.height=c.height}
+    pxx.clearRect(0,0,pxc.width,pxc.height);pxx.drawImage(c,0,0);return;
+  }
+  const N=+gridSel.value;if(pxc.width!==N){pxc.width=N;pxc.height=N}
+  const {r,u}=viewBasis();
+  const pr={};let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;
+  for(const n in P){const p=P[n],x=p.dot(r),y=p.dot(u);pr[n]=[x,y];
+    const m=n==='head'?HEAD_R:0;x0=Math.min(x0,x-m);x1=Math.max(x1,x+m);y0=Math.min(y0,y-m);y1=Math.max(y1,y+m)}
+  const pad=2,s=(N-2*pad)/Math.max(x1-x0,y1-y0,.01),ox=(N-(x1-x0)*s)/2,oy=(N-(y1-y0)*s)/2;
+  const T=n=>[Math.round(ox+(pr[n][0]-x0)*s-.5),Math.round(N-1-(oy+(pr[n][1]-y0)*s)+.5)];
+  const g=new Uint8Array(N*N);
+  for(const [a,b] of BONES){const A=T(a),B=T(b);plotLine(g,N,A[0],A[1],B[0],B[1])}
+  const HC=T('head'),hr=Math.max(1.5,HEAD_R*s);
+  for(let a=0,st=1/(hr*2);a<Math.PI*2;a+=st)plotLine(g,N,Math.round(HC[0]+hr*Math.cos(a)),Math.round(HC[1]+hr*Math.sin(a)),Math.round(HC[0]+hr*Math.cos(a)),Math.round(HC[1]+hr*Math.sin(a)));
+  const img=pxx.createImageData(N,N);
+  for(let i=0;i<N*N;i++){const c=g[i]?[26,26,26]:[244,242,238];img.data.set([c[0],c[1],c[2],255],i*4)}
+  pxx.putImageData(img,0,0);
+}
+const stickck=document.getElementById('stickck'),hidebody=document.getElementById('hidebody'),axesck=document.getElementById('axesck');
+function applyVis(){
+  stick.visible=stickck.checked;
+  const hide=hidebody.checked;
+  [bodyMat,olMat,lnMat,jointMat,selMat].forEach(m=>m.visible=!hide);
+}
+stickck.onchange=hidebody.onchange=applyVis;
+
+// ---- direct mouse posing: drag any body part to rotate its joint ----
+const pick=[];
+for(const n of ORDER){J[n].children.forEach(c=>{if(c.isMesh&&c.visible&&!c.userData.ol){c.userData.joint=n;pick.push(c)}})}
+const rc2=new THREE.Raycaster(),v2=new THREE.Vector2();
+function hit(e){const r=canvas.getBoundingClientRect();v2.set((e.clientX-r.left)/r.width*2-1,-((e.clientY-r.top)/r.height*2-1));rc2.setFromCamera(v2,camera);return rc2.intersectObjects(pick,false)[0]}
+let drag=null;
+canvas.addEventListener('pointerdown',e=>{
+  const h=hit(e);if(!h)return;
+  e.stopImmediatePropagation();
+  const j=h.object.userData.joint;select(j);
+  drag={x:e.clientX,y:e.clientY,j};controls.enabled=false;
+  try{canvas.setPointerCapture(e.pointerId)}catch(_){}
+  canvas.style.cursor='grabbing';
+},true);
+canvas.addEventListener('pointermove',e=>{
+  if(!drag){canvas.style.cursor=hit(e)?'grab':'';return}
+  const dx=e.clientX-drag.x,dy=e.clientY-drag.y;drag.x=e.clientX;drag.y=e.clientY;
+  const g=J[drag.j],k=.012;
+  const up=new THREE.Vector3(0,1,0).applyQuaternion(camera.quaternion);
+  const right=new THREE.Vector3(1,0,0).applyQuaternion(camera.quaternion);
+  const dq=new THREE.Quaternion().setFromAxisAngle(right,dy*k);
+  dq.premultiply(new THREE.Quaternion().setFromAxisAngle(up,dx*k));
+  const pq=new THREE.Quaternion();g.parent.getWorldQuaternion(pq);
+  const nl=pq.clone().invert().multiply(dq).multiply(pq).multiply(g.quaternion);
+  const eu=new THREE.Euler().setFromQuaternion(nl,'XYZ');
+  state.pose[drag.j]=[eu.x/D,eu.y/D,eu.z/D].map(v=>Math.round(v*10)/10);
+  apply(true);syncUI();
+});
+function endDrag(){if(!drag)return;drag=null;controls.enabled=true;canvas.style.cursor=''}
+canvas.addEventListener('pointerup',endDrag);
+canvas.addEventListener('pointercancel',endDrag);
+
+function resize(){
+  const w=view.clientWidth,h=view.clientHeight;
+  renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(view);resize();
+state.pose=PRESETS['기본(A포즈)']();
+apply();select('shoulderL');
+const clock=new THREE.Clock();
+(function loop(){
+  controls.update();
+  const P=pts();
+  if(stick.visible)updateStick(P);
+  if(axes.parent!==J[sel])J[sel].add(axes);
+  axes.visible=axesck.checked;
+  drawPixel(P);
+  const dt=Math.min(clock.getDelta(),.1);envTick(clock.elapsedTime,dt);
+  renderer.render(scene,camera);requestAnimationFrame(loop);
+})();
+</script>
+<script src="./pixelchar.js"></script>
+<script src="./scene.js"></script>
+<script type="module" src="./retarget.js"></script>
+<script type="module" src="./webcam.js"></script>
+<script>
+</script>
+</body>
+</html>
